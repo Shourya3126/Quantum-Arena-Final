@@ -1,101 +1,269 @@
-import Image from "next/image";
+'use client'
 
-export default function Home() {
+import { useState, useEffect, useCallback } from 'react'
+import TaxonomyTree from '@/components/TaxonomyTree'
+import QuestionBank from '@/components/QuestionBank'
+import QuestionModal from '@/components/QuestionModal'
+import NameModal from '@/components/NameModal'
+import { subjectsApi, topicsApi, subtopicsApi, questionsApi } from '@/lib/api'
+import type { SubjectNode, Question, QuestionFormData } from '@/lib/types'
+
+// ─── Demo org/user IDs — replace with real auth when Supabase Auth is wired ───
+const ORG_ID = process.env.NEXT_PUBLIC_DEMO_ORG_ID ?? 'demo-org-id'
+const USER_ID = process.env.NEXT_PUBLIC_DEMO_USER_ID ?? 'demo-user-id'
+
+export default function QuestionBankPage() {
+  // Taxonomy
+  const [subjects, setSubjects] = useState<SubjectNode[]>([])
+  const [treeLoading, setTreeLoading] = useState(true)
+
+  // Selection state
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('')
+  const [selectedTopicId, setSelectedTopicId] = useState<string>('')
+  const [selectedSubtopicId, setSelectedSubtopicId] = useState<string>('')
+
+  // Questions
+  const [questions, setQuestions] = useState<Question[]>([])
+  const [questionsLoading, setQuestionsLoading] = useState(false)
+
+  // Filters
+  const [filters, setFilters] = useState({ difficulty: '', question_type: '', bt_level: '', tag: '' })
+
+  // Modals
+  const [qModal, setQModal] = useState<{ open: boolean; editing: Question | null }>({ open: false, editing: null })
+  const [subjectModal, setSubjectModal] = useState(false)
+  const [topicModal, setTopicModal] = useState<string | null>(null)       // holds parent subject_id
+  const [subtopicModal, setSubtopicModal] = useState<string | null>(null) // holds parent topic_id
+
+  // ── Load taxonomy tree ─────────────────────────────────────────────────────
+
+  const loadTree = useCallback(async () => {
+    setTreeLoading(true)
+    try {
+      const subjectList = await subjectsApi.list(ORG_ID)
+      const trees = await Promise.all(subjectList.map(s => subjectsApi.tree(s.id)))
+      setSubjects(trees)
+    } catch (e) {
+      console.error('Failed to load taxonomy', e)
+    } finally {
+      setTreeLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { loadTree() }, [loadTree])
+
+  // ── Load questions ─────────────────────────────────────────────────────────
+
+  const loadQuestions = useCallback(async () => {
+    if (!selectedTopicId && !selectedSubtopicId) {
+      setQuestions([])
+      return
+    }
+    setQuestionsLoading(true)
+    try {
+      const qs = await questionsApi.list({
+        organization_id: ORG_ID,
+        topic_id: selectedTopicId || undefined,
+        subtopic_id: selectedSubtopicId || undefined,
+        difficulty: filters.difficulty || undefined,
+        bt_level: filters.bt_level ? Number(filters.bt_level) : undefined,
+        question_type: filters.question_type || undefined,
+        tag: filters.tag || undefined,
+      })
+      setQuestions(qs)
+    } catch (e) {
+      console.error('Failed to load questions', e)
+    } finally {
+      setQuestionsLoading(false)
+    }
+  }, [selectedTopicId, selectedSubtopicId, filters])
+
+  useEffect(() => { loadQuestions() }, [loadQuestions])
+
+  // ── Taxonomy actions ──────────────────────────────────────────────────────
+
+  const handleAddSubject = async (name: string) => {
+    await subjectsApi.create({ name, organization_id: ORG_ID })
+    await loadTree()
+  }
+
+  const handleAddTopic = async (name: string, subjectId: string) => {
+    await topicsApi.create({ name, subject_id: subjectId })
+    await loadTree()
+  }
+
+  const handleAddSubtopic = async (name: string, topicId: string) => {
+    await subtopicsApi.create({ name, topic_id: topicId })
+    await loadTree()
+  }
+
+  const handleDeleteSubject = async (id: string) => {
+    await subjectsApi.delete(id)
+    if (selectedSubjectId === id) { setSelectedSubjectId(''); setSelectedTopicId(''); setSelectedSubtopicId('') }
+    await loadTree()
+  }
+
+  const handleDeleteTopic = async (id: string) => {
+    await topicsApi.delete(id)
+    if (selectedTopicId === id) { setSelectedTopicId(''); setSelectedSubtopicId('') }
+    await loadTree()
+  }
+
+  const handleDeleteSubtopic = async (id: string) => {
+    await subtopicsApi.delete(id)
+    if (selectedSubtopicId === id) setSelectedSubtopicId('')
+    await loadTree()
+  }
+
+  // ── Question actions ──────────────────────────────────────────────────────
+
+  const handleSaveQuestion = async (data: QuestionFormData) => {
+    if (qModal.editing) {
+      await questionsApi.update(qModal.editing.id, data)
+    } else {
+      await questionsApi.create(ORG_ID, USER_ID, data)
+    }
+    await loadQuestions()
+  }
+
+  const handleDeleteQuestion = async (id: string) => {
+    await questionsApi.delete(id)
+    setQuestions(qs => qs.filter(q => q.id !== id))
+  }
+
+  // ── Derived UI state ──────────────────────────────────────────────────────
+
+  const contextLabel = selectedSubtopicId
+    ? 'Showing questions for selected subtopic'
+    : selectedTopicId
+    ? 'Showing questions for selected topic'
+    : 'Select a topic or subtopic to view questions'
+
   return (
-    <div className="grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20 font-[family-name:var(--font-geist-sans)]">
-      <main className="flex flex-col gap-8 row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="https://nextjs.org/icons/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="list-inside list-decimal text-sm text-center sm:text-left font-[family-name:var(--font-geist-mono)]">
-          <li className="mb-2">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] px-1 py-0.5 rounded font-semibold">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li>Save and see your changes instantly.</li>
-        </ol>
+    <div className="flex h-screen overflow-hidden" style={{ background: 'var(--bg-base)' }}>
+      {/* ── Left sidebar: Taxonomy Tree ─────────────────────────────────────── */}
+      <aside
+        className="flex flex-col shrink-0"
+        style={{
+          width: 280,
+          background: 'var(--bg-surface)',
+          borderRight: '1px solid var(--border)',
+        }}
+      >
+        {/* App Brand */}
+        <div
+          className="flex items-center gap-2 px-4 py-3"
+          style={{ borderBottom: '1px solid var(--border)' }}
+        >
+          <span style={{ fontSize: '1.3rem' }}>🎓</span>
+          <div>
+            <p className="text-sm font-bold" style={{ color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>Qarena</p>
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Question Bank</p>
+          </div>
+        </div>
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="https://nextjs.org/icons/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:min-w-44"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+        {treeLoading ? (
+          <div className="p-4 flex flex-col gap-2">
+            {[1, 2, 3].map(i => <div key={i} className="h-8 shimmer rounded" />)}
+          </div>
+        ) : (
+          <TaxonomyTree
+            subjects={subjects}
+            selectedTopicId={selectedTopicId}
+            selectedSubtopicId={selectedSubtopicId}
+            onSelectTopic={(topicId, subjectId) => {
+              setSelectedSubjectId(subjectId)
+              setSelectedTopicId(topicId)
+              setSelectedSubtopicId('')
+            }}
+            onSelectSubtopic={(subtopicId, topicId, subjectId) => {
+              setSelectedSubjectId(subjectId)
+              setSelectedTopicId(topicId)
+              setSelectedSubtopicId(subtopicId)
+            }}
+            onAddSubject={() => setSubjectModal(true)}
+            onAddTopic={subjectId => setTopicModal(subjectId)}
+            onAddSubtopic={(topicId) => setSubtopicModal(topicId)}
+            onDeleteSubject={handleDeleteSubject}
+            onDeleteTopic={handleDeleteTopic}
+            onDeleteSubtopic={handleDeleteSubtopic}
+          />
+        )}
+      </aside>
+
+      {/* ── Main: Question Bank ──────────────────────────────────────────────── */}
+      <main className="flex-1 flex flex-col overflow-hidden">
+        {/* Top bar */}
+        <header
+          className="flex items-center gap-3 px-6 py-3 shrink-0"
+          style={{ borderBottom: '1px solid var(--border)', background: 'var(--bg-surface)' }}
+        >
+          <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+            {contextLabel}
+          </p>
+          {(selectedTopicId || selectedSubtopicId) && (
+            <button
+              className="btn-ghost ml-auto"
+              onClick={() => { setSelectedTopicId(''); setSelectedSubtopicId('') }}
+              style={{ fontSize: '0.78rem' }}
+            >
+              Clear selection
+            </button>
+          )}
+        </header>
+
+        <div className="flex-1 overflow-y-auto p-6">
+          <QuestionBank
+            questions={questions}
+            loading={questionsLoading}
+            filters={filters}
+            onFilterChange={(key, value) => setFilters(f => ({ ...f, [key]: value }))}
+            onAdd={() => setQModal({ open: true, editing: null })}
+            onEdit={q => setQModal({ open: true, editing: q })}
+            onDelete={handleDeleteQuestion}
+          />
         </div>
       </main>
-      <footer className="row-start-3 flex gap-6 flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+
+      {/* ── Modals ────────────────────────────────────────────────────────────── */}
+
+      <QuestionModal
+        open={qModal.open}
+        initial={qModal.editing}
+        subjects={subjects}
+        defaultSubjectId={selectedSubjectId}
+        defaultTopicId={selectedTopicId}
+        defaultSubtopicId={selectedSubtopicId}
+        onSave={handleSaveQuestion}
+        onClose={() => setQModal({ open: false, editing: null })}
+      />
+
+      <NameModal
+        title="New Subject"
+        label="Subject name"
+        placeholder="e.g. Engineering Physics"
+        open={subjectModal}
+        onSave={handleAddSubject}
+        onClose={() => setSubjectModal(false)}
+      />
+
+      <NameModal
+        title="New Topic"
+        label="Topic name"
+        placeholder="e.g. Thermodynamics"
+        open={!!topicModal}
+        onSave={name => handleAddTopic(name, topicModal!)}
+        onClose={() => setTopicModal(null)}
+      />
+
+      <NameModal
+        title="New Subtopic"
+        label="Subtopic name"
+        placeholder="e.g. Laws of Thermodynamics"
+        open={!!subtopicModal}
+        onSave={name => handleAddSubtopic(name, subtopicModal!)}
+        onClose={() => setSubtopicModal(null)}
+      />
     </div>
-  );
+  )
 }
